@@ -1,0 +1,73 @@
+name: card-pipeline                 # project name(프로젝트 이름): 컨테이너, 볼륨 이름 앞에 붙음
+
+services:
+  postgres:
+    image: postgres:16.16           # image tag(이미지 버전): 고정해서 언제 받아도 같은 버전
+    restart: unless-stopped         # restart policy(재시작 정책): 직접 멈춘 경우 외에는 자동 재시작
+    mem_limit: 1g                   # memory limit(메모리 상한): 나중에 Spark가 쓸 메모리를 남김
+    environment:
+      # ${변수:?메시지}: .env에 값이 없으면 실행을 멈추고 메시지를 보여줌
+      POSTGRES_USER: ${POSTGRES_USER:?.env에 값이 필요합니다}          # superuser(최고 관리자) 이름
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?.env에 값이 필요합니다}  # 위 계정의 비밀번호
+      POSTGRES_DB: ${POSTGRES_DB:?.env에 값이 필요합니다}              # 첫 실행 때 만들 database(데이터베이스)
+      TZ: Asia/Seoul                # time zone(시간대): 컨테이너 운영체제의 시간대
+    command:                        # 서버 시작 옵션. -c는 설정값 하나를 지정
+      - postgres
+      - -c
+      - wal_level=logical           # WAL(변경 기록 로그)에 행 단위 변경을 읽을 정보까지 남김. Debezium 필수
+      - -c
+      - max_slot_wal_keep_size=2GB  # replication slot(복제 위치 표시)용으로 보관할 WAL의 상한
+      - -c
+      - timezone=Asia/Seoul         # session time zone(접속 시간대): now() 등의 표시 기준
+      - -c
+      - log_timezone=Asia/Seoul     # log time zone(로그 시간대): 서버 로그 시각의 기준
+    ports:
+      - "127.0.0.1:5432:5432"       # port mapping(포트 연결): 내 PC에서만 접속 허용
+    volumes:
+      - postgres_data:/var/lib/postgresql/data  # named volume(이름 붙인 볼륨): 컨테이너를 지워도 데이터 유지
+    healthcheck:                    # healthcheck(상태 검사): 실제로 접속을 받을 수 있는지 확인
+      # -h 127.0.0.1: 첫 실행 때 잠깐 뜨는 초기화용 서버를 정상으로 착각하지 않게 함
+      # $$: Compose가 아니라 컨테이너 안에서 변수를 읽게 함
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s                 # interval(검사 간격)
+      timeout: 5s                   # timeout(제한 시간): 넘으면 이번 검사는 실패
+      retries: 5                    # retries(재시도 횟수): 연속 5번 실패하면 unhealthy
+      start_period: 30s             # start period(시작 유예): 첫 초기화 중 실패는 세지 않음
+
+  kafka:
+    image: apache/kafka:4.3.2       # image tag(이미지 버전): 고정
+    restart: unless-stopped         # restart policy(재시작 정책)
+    mem_limit: 1280m                # memory limit(메모리 상한): heap 512MB + heap 밖 메모리 + CLI 실행 여유
+    environment:
+      KAFKA_HEAP_OPTS: "-Xms256m -Xmx512m"  # JVM heap(자바 메모리): 시작 256MB, 최대 512MB
+
+      # KRaft(ZooKeeper 없이 Kafka가 스스로 클러스터를 관리하는 방식)
+      KAFKA_NODE_ID: 1                              # node id(서버 번호)
+      KAFKA_PROCESS_ROLES: broker,controller        # roles(역할): 1대가 메시지 저장과 클러스터 관리를 겸함
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093  # quorum voters(투표 참여 서버): 번호@주소:포트
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER   # controller가 쓸 listener 이름
+
+      # listeners(접속을 받는 주소): Kafka가 실제로 여는 포트
+      KAFKA_LISTENERS: INTERNAL://:29092,EXTERNAL://:9092,CONTROLLER://:9093
+      # advertised listeners(클라이언트에게 알려주는 주소): 첫 접속 후 이 주소로 다시 접속함
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:29092,EXTERNAL://localhost:9092
+      # security protocol(보안 방식): 로컬 개발용이라 암호화 없는 PLAINTEXT(평문)
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL    # broker(메시지 서버)끼리 통신할 listener
+
+      KAFKA_LOG_DIRS: /var/lib/kafka/data           # log dirs(메시지 저장 폴더): 아래 볼륨과 같은 경로
+      KAFKA_LOG_RETENTION_HOURS: 72                 # retention(보관 기간): 72시간 = 3일
+      KAFKA_LOG_ROLL_HOURS: 24                      # segment roll(저장 파일 교체): 하루마다 새 파일
+
+      # replication factor(복제본 수): 기본값 3은 서버 1대로 만들 수 없어서 1로 지정
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1          # consumer offset(어디까지 읽었는지) 저장 토픽
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1  # transaction(트랜잭션) 상태 토픽
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1             # min ISR(최소 동기화 복제본 수): 기본값 2라서 1로
+    ports:
+      - "127.0.0.1:9092:9092"       # EXTERNAL만 내 PC에 공개. 29092, 9093은 컨테이너 네트워크 전용
+    volumes:
+      - kafka_data:/var/lib/kafka/data  # named volume(이름 붙인 볼륨): 토픽과 메시지 유지
+
+volumes:                            # 위에서 쓰는 볼륨 선언. Docker가 저장 위치를 관리
+  postgres_data:
+  kafka_data:
