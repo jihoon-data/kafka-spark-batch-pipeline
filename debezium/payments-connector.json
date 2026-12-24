@@ -1,0 +1,34 @@
+{
+  "connector.class": "io.debezium.connector.postgresql.PostgresConnector",
+  "tasks.max": "1",
+
+  "database.hostname": "postgres",
+  "database.port": "5432",
+  "database.user": "${env:POSTGRES_USER}",
+  "database.password": "${env:POSTGRES_PASSWORD}",
+  "database.dbname": "${env:POSTGRES_DB}",
+
+  "topic.prefix": "card",
+  "table.include.list": "public.payments",
+
+  "plugin.name": "pgoutput",
+  "slot.name": "debezium_payments",
+  "publication.name": "debezium_payments_pub",
+  "publication.autocreate.mode": "filtered",
+  "snapshot.mode": "initial",
+
+  "decimal.handling.mode": "string",
+  "key.converter": "org.apache.kafka.connect.json.JsonConverter",
+  "key.converter.schemas.enable": "false",
+  "value.converter": "org.apache.kafka.connect.json.JsonConverter",
+  "value.converter.schemas.enable": "false",
+
+  "topic.creation.default.replication.factor": "1",
+  "topic.creation.default.partitions": "3",
+  "topic.creation.default.cleanup.policy": "delete",
+  "topic.creation.default.retention.ms": "604800000",
+
+  "producer.override.compression.type": "zstd",
+  "producer.override.batch.size": "262144",
+  "producer.override.linger.ms": "50"
+}

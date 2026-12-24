@@ -16,7 +16,7 @@ services:
       - -c
       - wal_level=logical           # WAL(변경 기록 로그)에 행 단위 변경을 읽을 정보까지 남김. Debezium 필수
       - -c
-      - max_slot_wal_keep_size=2GB  # replication slot(복제 위치 표시)용으로 보관할 WAL의 상한
+      - max_slot_wal_keep_size=10GB  # replication slot(복제 위치 표시)용 WAL 보관 상한. 초당 72KB면 약 40시간
       - -c
       - timezone=Asia/Seoul         # session time zone(접속 시간대): now() 등의 표시 기준
       - -c
@@ -83,6 +83,59 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?.env에 값이 필요합니다}
       POSTGRES_DB: ${POSTGRES_DB:?.env에 값이 필요합니다}
       TZ: Asia/Seoul                # time zone(시간대): 로그 시각 기준
+
+  connect:                          # Kafka Connect(데이터 연동 서버) + Debezium(변경 수집기)
+    image: quay.io/debezium/connect:3.7.1.Final  # Kafka 4.3.1 기반: broker 4.3.2와 같은 4.3 계열
+    restart: unless-stopped         # restart policy(재시작 정책)
+    mem_limit: 1536m                # memory limit(메모리 상한): heap 1GB + heap 밖 메모리
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_started
+    environment:
+      BOOTSTRAP_SERVERS: kafka:29092
+      GROUP_ID: card-connect        # group id(묶음 이름): 같은 이름끼리 한 클러스터
+      HEAP_OPTS: "-Xms256m -Xmx1g"  # JVM heap(자바 메모리)
+      # 내부 토픽: connector 설정, 읽은 위치, 상태를 저장. broker가 1대라 복제본 수는 1
+      CONFIG_STORAGE_TOPIC: connect_configs
+      OFFSET_STORAGE_TOPIC: connect_offsets
+      STATUS_STORAGE_TOPIC: connect_statuses
+      CONNECT_CONFIG_STORAGE_REPLICATION_FACTOR: 1
+      CONNECT_OFFSET_STORAGE_REPLICATION_FACTOR: 1
+      CONNECT_STATUS_STORAGE_REPLICATION_FACTOR: 1
+      # config provider(설정값 공급자): connector JSON의 ${env:이름}을 이 컨테이너의 환경변수로 바꿈
+      CONNECT_CONFIG_PROVIDERS: env
+      CONNECT_CONFIG_PROVIDERS_ENV_CLASS: org.apache.kafka.common.config.provider.EnvVarConfigProvider
+      CONNECT_CONFIG_PROVIDERS_ENV_PARAM_ALLOWLIST_PATTERN: "POSTGRES_.*"  # 이 이름의 변수만 읽기 허용
+      POSTGRES_USER: ${POSTGRES_USER:?.env에 값이 필요합니다}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?.env에 값이 필요합니다}
+      POSTGRES_DB: ${POSTGRES_DB:?.env에 값이 필요합니다}
+      TZ: Asia/Seoul
+    # ports 없음: REST API(관리용 주소)에 인증이 없어서 컨테이너 네트워크 안에서만 사용
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8083/connectors > /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+  kafka-ui:                         # Kafka UI(웹 화면): http://localhost:8080
+    image: ghcr.io/kafbat/kafka-ui:v1.5.1  # 현재 관리되는 kafbat 프로젝트 (provectus의 후속)
+    restart: unless-stopped
+    mem_limit: 768m
+    depends_on:
+      - kafka
+      - connect
+    environment:
+      JAVA_OPTS: "-Xms128m -Xmx512m"
+      KAFKA_CLUSTERS_0_NAME: card-pipeline
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
+      KAFKA_CLUSTERS_0_KAFKACONNECT_0_NAME: debezium
+      KAFKA_CLUSTERS_0_KAFKACONNECT_0_ADDRESS: http://connect:8083
+      TZ: Asia/Seoul
+    ports:
+      - "127.0.0.1:8080:8080"       # 로그인이 없으므로 내 PC에서만 접속 허용
 
 volumes:                            # 위에서 쓰는 볼륨 선언. Docker가 저장 위치를 관리
   postgres_data:
