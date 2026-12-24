@@ -1,0 +1,2 @@
+# psycopg(Postgres 접속 라이브러리). [binary]: libpq가 포함된 미리 빌드된 버전
+psycopg[binary]==3.3.11

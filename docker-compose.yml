@@ -68,6 +68,22 @@ services:
     volumes:
       - kafka_data:/var/lib/kafka/data  # named volume(이름 붙인 볼륨): 토픽과 메시지 유지
 
+  generator:
+    build: ./generator              # build(이미지 만들기): generator/Dockerfile 사용
+    restart: unless-stopped         # restart policy(재시작 정책)
+    mem_limit: 128m                 # memory limit(메모리 상한): 계산은 DB가 하므로 작아도 충분
+    stop_grace_period: 60s          # 종료 대기 시간: SIGTERM 후 진행 중인 chunk를 마칠 여유 (기본 10초)
+    depends_on:
+      postgres:
+        condition: service_healthy  # postgres가 healthy(정상)일 때 시작
+    environment:
+      POSTGRES_HOST: postgres       # 컨테이너 네트워크에서는 서비스 이름이 주소
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER:?.env에 값이 필요합니다}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?.env에 값이 필요합니다}
+      POSTGRES_DB: ${POSTGRES_DB:?.env에 값이 필요합니다}
+      TZ: Asia/Seoul                # time zone(시간대): 로그 시각 기준
+
 volumes:                            # 위에서 쓰는 볼륨 선언. Docker가 저장 위치를 관리
   postgres_data:
   kafka_data:

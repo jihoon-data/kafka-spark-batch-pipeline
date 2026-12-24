@@ -10,8 +10,7 @@ SELECT t AS table_name, actual, expected,
 FROM (VALUES
     ('merchants', (SELECT count(*) FROM merchants), 50000),
     ('fee_rates', (SELECT count(*) FROM fee_rates), 8),
-    ('cards',     (SELECT count(*) FROM cards),     1000000),
-    ('payments',  (SELECT count(*) FROM payments),  0)
+    ('cards',     (SELECT count(*) FROM cards),     1000000)
 ) AS v(t, actual, expected);
 
 \echo '== 2. 비율 (actual_pct vs expected_pct, 허용 오차: merchants ±1.0%p, cards ±0.3%p) =='
